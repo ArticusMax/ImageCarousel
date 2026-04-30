@@ -1,5 +1,5 @@
 <script setup>
-import { computed, watch } from "vue";
+import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 
 import CarouselItem from "@/components/CarouselItem.vue";
 import CarouselNavButton from "@/components/CarouselNavButton.vue";
@@ -31,6 +31,9 @@ const props = defineProps({
 const emit = defineEmits(["open", "toggle-select"]);
 
 const SWIPE_THRESHOLD_PX = 56;
+const DESKTOP_VISIBLE = 3;
+const MOBILE_BREAKPOINT = 768;
+const SLIDE_GAP_PX = 12;
 
 const prefersReducedMotion = usePrefersReducedMotion();
 
@@ -42,40 +45,22 @@ const {
   goTo: pagingGoTo,
 } = useInfinitePaging(() => props.images.length);
 
+const visibleCount = ref(1);
+
+onMounted(() => {
+  const mq = window.matchMedia(`(min-width: ${MOBILE_BREAKPOINT + 1}px)`);
+
+  const update = () => {
+    visibleCount.value = mq.matches ? DESKTOP_VISIBLE : 1;
+  };
+  update();
+  mq.addEventListener("change", update);
+
+  onUnmounted(() => mq.removeEventListener("change", update));
+});
+
 let touchStartX = 0;
 let touchStartY = 0;
-
-const visibleSlides = computed(() => {
-  const n = props.images.length;
-  if (n === 0) return [];
-  const i = ((startIndex.value % n) + n) % n;
-  return [{ index: i, ...props.images[i] }];
-});
-
-const transitionName = computed(() => {
-  if (prefersReducedMotion.value) return "carousel-pane-static";
-  return `carousel-pane-${paneDirection.value}`;
-});
-
-function prev() {
-  pagingPrev();
-}
-
-function next() {
-  pagingNext();
-}
-
-function onCarouselKeydown(e) {
-  if (e.key === "ArrowLeft") {
-    e.preventDefault();
-    prev();
-    return;
-  }
-  if (e.key === "ArrowRight") {
-    e.preventDefault();
-    next();
-  }
-}
 
 function onTouchStart(ev) {
   if (ev.changedTouches.length !== 1) return;
@@ -92,6 +77,52 @@ function onTouchEnd(ev) {
   if (Math.abs(dx) < SWIPE_THRESHOLD_PX || Math.abs(dx) < Math.abs(dy)) return;
   if (dx > 0) prev();
   else next();
+}
+
+const visibleSlides = computed(() => {
+  const n = props.images.length;
+  if (n === 0) return [];
+
+  const count = Math.min(visibleCount.value, n);
+  const slides = [];
+
+  for (let j = 0; j < count; j++) {
+    const idx = (((startIndex.value + j) % n) + n) % n;
+    slides.push({ index: idx, ...props.images[idx] });
+  }
+  return slides;
+});
+
+const slotStyle = computed(() => {
+  const count = Math.min(visibleCount.value, props.images.length || 1);
+  if (count <= 1) return { flex: "1 1 100%", maxWidth: "100%" };
+
+  const totalGap = (count - 1) * SLIDE_GAP_PX;
+  const basis = `calc((100% - ${totalGap}px) / ${count})`;
+  return { flex: `0 0 ${basis}`, maxWidth: basis };
+});
+
+const transitionName = computed(() => {
+  if (prefersReducedMotion.value) return "csl-static";
+  return `csl-${paneDirection.value}`;
+});
+
+function prev() {
+  pagingPrev();
+}
+
+function next() {
+  pagingNext();
+}
+
+function onCarouselKeydown(e) {
+  if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    prev();
+  } else if (e.key === "ArrowRight") {
+    e.preventDefault();
+    next();
+  }
 }
 
 function isSelected(slide) {
@@ -125,17 +156,21 @@ watch(
           @click="prev"
         />
       </template>
+
       <template #stage>
         <div
           class="viewport"
           @touchstart.passive="onTouchStart"
           @touchend.passive="onTouchEnd"
         >
-          <Transition :name="transitionName" mode="out-in">
-            <div :key="startIndex" class="track">
+          <TransitionGroup :name="transitionName" tag="div" class="track">
+            <div
+              v-for="slide in visibleSlides"
+              :key="slide.index"
+              class="track__slot"
+              :style="slotStyle"
+            >
               <CarouselItem
-                v-for="slide in visibleSlides"
-                :key="`${slide.id ?? slide.index}-${slide.url}-${slide.index}`"
                 :slide="slide"
                 :selected="isSelected(slide)"
                 eager-loading
@@ -146,9 +181,10 @@ watch(
                 @toggle-select="emit('toggle-select', $event)"
               />
             </div>
-          </Transition>
+          </TransitionGroup>
         </div>
       </template>
+
       <template #next>
         <CarouselNavButton
           direction="next"
@@ -181,57 +217,86 @@ watch(
 }
 
 .track {
+  position: relative;
   display: flex;
+  gap: 12px;
   justify-content: center;
   align-items: center;
   padding: clamp(10px, 2vw, 18px);
   min-height: clamp(200px, 38vw, 520px);
 }
 
-.carousel-pane-next-enter-active,
-.carousel-pane-next-leave-active,
-.carousel-pane-prev-enter-active,
-.carousel-pane-prev-leave-active {
+.track__slot {
+  min-width: 0;
+}
+
+.csl-next-enter-active,
+.csl-next-leave-active,
+.csl-prev-enter-active,
+.csl-prev-leave-active {
   transition:
-    opacity 0.35s ease,
-    transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    opacity 0.32s ease,
+    transform 0.38s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.carousel-pane-next-enter-from {
+.csl-next-move,
+.csl-prev-move {
+  transition: transform 0.38s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.csl-next-enter-from {
   opacity: 0;
-  transform: translateX(18px);
+  transform: translateX(40px);
 }
 
-.carousel-pane-next-leave-to {
+.csl-next-leave-to {
   opacity: 0;
-  transform: translateX(-18px);
+  transform: translateX(-40px);
 }
 
-.carousel-pane-prev-enter-from {
+.csl-next-leave-active {
+  position: absolute;
+}
+
+.csl-prev-enter-from {
   opacity: 0;
-  transform: translateX(-18px);
+  transform: translateX(-40px);
 }
 
-.carousel-pane-prev-leave-to {
+.csl-prev-leave-to {
   opacity: 0;
-  transform: translateX(18px);
+  transform: translateX(40px);
 }
 
-.carousel-pane-static-enter-active,
-.carousel-pane-static-leave-active {
+.csl-prev-leave-active {
+  position: absolute;
+}
+
+.csl-static-enter-active,
+.csl-static-leave-active {
   transition: opacity 0.15s ease;
 }
 
-.carousel-pane-static-enter-from,
-.carousel-pane-static-leave-to {
+.csl-static-enter-from,
+.csl-static-leave-to {
   opacity: 0.8;
 }
 
+.csl-static-leave-active {
+  position: absolute;
+}
+
+.csl-static-move {
+  transition: transform 0.2s ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .carousel-pane-next-enter-active,
-  .carousel-pane-next-leave-active,
-  .carousel-pane-prev-enter-active,
-  .carousel-pane-prev-leave-active {
+  .csl-next-enter-active,
+  .csl-next-leave-active,
+  .csl-prev-enter-active,
+  .csl-prev-leave-active,
+  .csl-next-move,
+  .csl-prev-move {
     transition-duration: 0.01ms !important;
   }
 }
